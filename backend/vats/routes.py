@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.auth import require_user
+from backend.auth import require_dye_close_role, require_user
 from backend.vats import service as vat_svc
 
 router = APIRouter(prefix="/api/vats", tags=["vats"])
@@ -51,9 +51,13 @@ def start_vat(vat: str, body: StartBody, _user=Depends(require_user)):
 
 
 @router.post("/{vat}/close")
-def close_vat(vat: str, body: CloseBody, _user=Depends(require_user)):
+def close_vat(vat: str, body: CloseBody, _user=Depends(require_dye_close_role)):
+    """结案旗由染缸服务写入；出库账号不能自造这面旗。"""
     actor = _user.get("display_name", "操作员")
-    return vat_svc.close_dye_case(vat, body.lot_id, actor)
+    try:
+        return vat_svc.close_dye_case(vat, body.lot_id, actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/{vat}/valve")

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.cones.service import get_lot, list_lots, timeline_for_lot
+from backend.db import session
 from backend.domain.dye_metrology import (
     build_hotspot_blurb,
     format_meters_pair,
@@ -54,7 +55,8 @@ def lot_health_snapshot(lot_id: int) -> dict[str, Any]:
         blockers.append("含水偏高")
     if lot.get("colorfast_pending"):
         blockers.append("色牢样未回")
-    if not lot.get("dye_case_closed") and lot.get("status") in {"dyed", "wound", "finished"}:
+    if not lot.get("dye_case_closed") and lot.get("status") != "shipped":
+        # 染程结案旗未落下：染缸仍占用、时间线无结案，任何状态都算阻塞
         blockers.append("染程未结案")
     skew = upper_lower_skew_pct(lot.get("upper_meters"), lot.get("lower_meters"))
     risk = lot_risk_weight(
@@ -96,11 +98,17 @@ def bench_digest() -> dict[str, Any]:
         by_status[st] = by_status.get(st, 0) + 1
     moist_high = sum(1 for lot in lots if lot["moisture_pct"] > 7.5)
     colorfast_wait = sum(1 for lot in lots if lot.get("colorfast_pending"))
+    with session() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM outbound_slips WHERE released=1"
+        ).fetchone()
+    released = int(row["c"]) if row else 0
     return {
         "total": len(lots),
         "by_status": by_status,
         "moist_high": moist_high,
         "colorfast_wait": colorfast_wait,
+        "released": released,
     }
 
 

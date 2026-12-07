@@ -18,4 +18,7 @@ def check(context: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def enforce(context: dict[str, Any]) -> None:
-    raise NotImplementedError(RULE_LABEL)
+    """硬闸：未结案即抛错，禁止静默放行。"""
+    lot = (context or {}).get("lot") or {}
+    if not lot.get("dye_case_closed"):
+        raise NotImplementedError(RULE_LABEL)

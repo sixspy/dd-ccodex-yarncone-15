@@ -65,6 +65,15 @@
         body: JSON.stringify({ lot_id: lotId }),
       });
     },
+    outboundDesk() {
+      return request("/api/outbound/desk");
+    },
+    releaseOutbound(lotId) {
+      return request("/api/outbound/release", {
+        method: "POST",
+        body: JSON.stringify({ lot_id: lotId }),
+      });
+    },
     listSlips() {
       return request("/api/outbound/slips");
     },

@@ -21,3 +21,14 @@
 | dye_open_blocks_outbound_release | 染程未结案禁放行出库 |
 
 API 触点：`GET /api/pending-cuts` 列出全部裁切口标签。
+
+## 已落实（yarncone-15 · 染程未结案禁放行出库）
+
+- 放行落库口径固定为**甲**：`backend/outbound/service.py` 以 `BEGIN IMMEDIATE`
+  写事务把「正式出库签」与「染程结案旗」绑在同一笔；未结案 -> 放行失败，正式签零增。
+  不设乙影子放行条（`RELEASE_MODE == "jia"`）。
+- `POST /api/outbound/release`：出库页放行钮路径；`GET /api/outbound/desk` 给出
+  每批 `can_release`（未结案为 `false` 并给告警）。
+- 结案旗只由染缸服务在 `POST /api/vats/{vat}/close` 写入，且要求操作角色；
+  出库账号/只读账号不能自造这面旗。
+- 未结案时 `POST /api/cones/{id}/meters` 拒绝，络筒米数不会提前写成已下缸。

@@ -1,28 +1,41 @@
 (function () {
+  const STATUS = {
+    queued: "待排缸",
+    dyeing: "染色中",
+    dyed: "染毕",
+    wound: "已络筒",
+    finished: "成品",
+    shipped: "已出库",
+  };
+
   window.OutboundDesk = {
     data() {
-      return { lots: [], slips: [], lotId: null, err: "", ok: "" };
+      return { rows: [], slips: [], err: "", ok: "" };
     },
     methods: {
+      statusText(s) {
+        return STATUS[s] || s;
+      },
       async refresh() {
         try {
-          const [c, s] = await Promise.all([YarnApi.listCones(), YarnApi.listSlips()]);
-          this.lots = (c.items || []).filter((l) => l.status === "finished" || l.status === "dyed");
+          const [desk, s] = await Promise.all([YarnApi.outboundDesk(), YarnApi.listSlips()]);
+          this.rows = desk.items || [];
           this.slips = s.items || [];
         } catch (e) {
           this.err = e.message;
         }
       },
-      async sign() {
+      async release(row) {
         this.err = "";
         this.ok = "";
-        if (!this.lotId) {
-          this.err = "请选择可出库纱批";
+        if (!row.can_release) {
+          // 旗未落就把手收回：放行钮禁用时不得撕签
+          this.err = row.warning || "染程未结案禁放行出库";
           return;
         }
         try {
-          const r = await YarnApi.signOutbound(this.lotId);
-          this.ok = "出库签 " + r.slip_code;
+          const r = await YarnApi.releaseOutbound(row.lot_id);
+          this.ok = "正式放行签 " + r.slip_code;
           await this.refresh();
         } catch (e) {
           this.err = e.message;
@@ -34,16 +47,38 @@
     },
     template: `
       <div class="panel">
-        <div class="panel-head">出库签台</div>
-        <div style="padding:16px;display:flex;gap:12px;flex-wrap:wrap">
-          <select v-model="lotId" style="padding:8px;border-radius:8px;min-width:220px">
-            <option :value="null">选择纱批</option>
-            <option v-for="l in lots" :key="l.id" :value="l.id">{{ l.lot_code }} · {{ l.color_name }}</option>
-          </select>
-          <button class="btn btn-primary" @click="sign">盖出库签</button>
+        <div class="panel-head">出库签台 · 放行与染程结案旗同笔</div>
+        <div style="padding:12px 16px;display:flex;gap:12px;flex-wrap:wrap">
           <span class="err" v-if="err">{{ err }}</span>
           <span style="color:var(--ok)" v-if="ok">{{ ok }}</span>
         </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>批号</th><th>色号</th><th>批状态</th><th>结案旗</th><th>放行钮</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in rows" :key="r.lot_id">
+                <td>{{ r.lot_code }}</td>
+                <td>{{ r.color_name }}</td>
+                <td>{{ statusText(r.status) }}</td>
+                <td>{{ r.dye_case_closed ? '已落' : '未落' }}</td>
+                <td>
+                  <button class="btn btn-primary"
+                          :disabled="!r.can_release"
+                          :title="r.warning"
+                          @click="release(r)">放行</button>
+                  <span class="lot-meta" v-if="r.release_blocked" style="margin-left:8px">
+                    {{ r.warning }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-head" style="margin-top:12px">已落正式放行签</div>
         <div class="table-wrap">
           <table class="data">
             <thead><tr><th>签号</th><th>纱批</th><th>捻度印</th><th>放行</th></tr></thead>
@@ -54,6 +89,7 @@
                 <td>{{ s.twist_printed ? s.twist_value : '未印' }}</td>
                 <td>{{ s.released ? '是' : '否' }}</td>
               </tr>
+              <tr v-if="!slips.length"><td colspan="4" class="lot-meta">暂无正式签</td></tr>
             </tbody>
           </table>
         </div>

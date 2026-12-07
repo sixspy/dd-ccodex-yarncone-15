@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
-    display_name TEXT NOT NULL
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'operator'
 );
 
 CREATE TABLE IF NOT EXISTS yarn_lots (
@@ -99,9 +100,41 @@ def session(path: Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+@contextmanager
+def write_transaction(path: Path | None = None) -> Iterator[sqlite3.Connection]:
+    """串行化写事务：BEGIN IMMEDIATE 抢占写锁，供放行/结案同一笔落库。
+
+    放行与结案旗的校验必须在锁内重读，避免两个请求各自读完再写（先成功的
+    回执被后一条复用 / 双请求都成功）。
+    """
+    conn = _connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """轻量迁移：旧库补列，避免 CREATE TABLE IF NOT EXISTS 漏加。"""
+    cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(users)").fetchall()
+    }
+    if "role" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'"
+        )
+
+
 def init_db(path: Path | None = None) -> None:
     with session(path) as conn:
         conn.executescript(_SCHEMA)
+        _migrate(conn)
 
 
 def utc_now() -> str:

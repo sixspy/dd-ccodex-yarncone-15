@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.cones.service import append_timeline_event, get_lot
-from backend.db import row_to_dict, session, utc_now
+from backend.db import row_to_dict, session, utc_now, write_transaction
 from backend.pending_cuts import dual_request_vat_occupancy
 from backend.pending_cuts import valve_feedback_blocks_dye_timer
 from backend.pending_cuts import wrong_dye_rollback_or_shadow
@@ -78,14 +78,37 @@ def start_dye_cycle(
 
 
 def close_dye_case(vat_code: str, lot_id: int, actor: str) -> dict[str, Any]:
-    with session() as conn:
+    """落下染程结案旗（唯一写旗入口）。
+
+    - 只由染缸服务在结案时写，出库账号不得自造这面旗（路由层已限角色）。
+    - 结案旗未落时不得清掉缸占用以外的任何东西；本函数只在真正的结案时
+      清占用。若该批并非该缸在染，则拒绝，避免替别的批圆场。
+    """
+    with write_transaction() as conn:
+        lot_row = conn.execute(
+            "SELECT * FROM yarn_lots WHERE id=?", (lot_id,)
+        ).fetchone()
+        if not lot_row:
+            raise ValueError("纱批不存在")
+        vat_row = conn.execute(
+            "SELECT occupied_lot_id FROM vat_registry WHERE vat_code=?", (vat_code,)
+        ).fetchone()
+        if not vat_row:
+            raise ValueError("染缸未登记")
+        occupied = vat_row["occupied_lot_id"]
+        if occupied is not None and int(occupied) != lot_id:
+            raise ValueError("该缸占用的是别的纱批，不能替此批结案")
+        if lot_row["dye_case_closed"]:
+            # 幂等：已结案不再重复写旗/清占用
+            return {"ok": True, "already_closed": True}
         conn.execute(
             "UPDATE yarn_lots SET dye_case_closed=1, status=? WHERE id=?",
             ("dyed", lot_id),
         )
         conn.execute(
-            "UPDATE vat_registry SET occupied_lot_id=NULL, occupied_since=NULL WHERE vat_code=?",
-            (vat_code,),
+            "UPDATE vat_registry SET occupied_lot_id=NULL, occupied_since=NULL "
+            "WHERE vat_code=? AND occupied_lot_id=?",
+            (vat_code, lot_id),
         )
         append_timeline_event(
             conn,

@@ -6,6 +6,7 @@ from typing import Any
 from backend.db import row_to_dict, session, utc_now
 from backend.pending_cuts import archived_lot_blocks_twist_edit
 from backend.pending_cuts import bobbin_misalign_blocks_meters
+from backend.pending_cuts import dye_open_blocks_outbound_release
 from backend.pending_cuts import finished_missing_dual_stamp
 from backend.pending_cuts import lot_cross_vat_wrong_hang
 from backend.pending_cuts import moisture_over_limit_blocks_winding
@@ -110,6 +111,9 @@ def record_winding_meters(
     lot = get_lot(lot_id)
     if not lot:
         raise ValueError("纱批不存在")
+    if not lot.get("dye_case_closed"):
+        # 染程未结案：不得提前把络筒米数写成已下缸/已络筒
+        raise ValueError(dye_open_blocks_outbound_release.RULE_LABEL)
     gate = preview_winding_gate(lot_id)
     if not gate.get("allowed"):
         raise ValueError(gate.get("reason", "禁上络筒"))
